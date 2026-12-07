@@ -22,8 +22,6 @@ As shown in Figure 1, we ran Qwen3.8-Flash-Next on one MI355X at concurrency 1, 
 
 At high concurrency (24–80), the workload is dominated by long, largely shared prompts, so prefill speed and cache capacity matter as much as decode speed. Our MI355X run reaches about 126k tokens/s per chip at conc=24 and about 231k at conc=80, matching or exceeding B300 at the same P90 interactivity and staying well above B200 and our previous MI355X results. At low concurrency (1–2), decoding is bound by kernel launches, not arithmetic: one decode step took about 14 ms across more than 1,600 small kernels. Our monokernel, a persistent FlyDSL kernel that runs a full MTP verify step in 13 launches, cuts that to about 4 ms. P90 interactivity reaches about 390 tokens/s/user at one agent, where B300's curve falls off to a few thousand tokens/s per chip. We will give more details about the optimizations in the later sections.
 
-**NOTE:** As of November 19, 2026, when we drafted the blog, the performance submission shown in the figure depended on seven PRs that were still awaiting merge into SGLang's main branch.
-
 ## Qwen3.8-Flash-Next Model Architecture
 
 <img src="/images/blog/qwen38-flash-next-mi355x/architecture.png" alt="Qwen3.8-Flash-Next Model Architecture" style="display:block; margin-left: auto; margin-right: auto; width: 80%;"></img>
@@ -464,7 +462,7 @@ We then introduce the model architecture and highlight key SGLang kernel optimiz
 
 ## Acknowledgements
 
-We thank the Qwen team, the SGLang community, and the AMD AITER, FlyDSL, Quark, ROCm and InferenceX contributors whose work this post builds on. [TODO: names.]
+We thank the Qwen team, the SGLang community, and the AMD AITER, FlyDSL, Quark, ROCm and InferenceX contributors whose work this post builds on. In particular, we thank Chun-Hung Yeh, Thomas Wang, Kanglin Wang, Yi-Chih Cheng, and Hai Xiao from AMD. Special thanks to Xiaoyu Zhang, Kevin Mi, and Zijie Xia from the SGLang team.
 
 ## Test configuration and disclaimer
 
