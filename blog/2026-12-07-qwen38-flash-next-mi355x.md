@@ -14,7 +14,7 @@ This post explores how we serve and optimize Qwen3.8-Flash-Next on AMD Instinct 
 
 We use InferenceX AgentX to evaluate inference performance, as InferenceX is a public benchmarking platform that enables fair comparisons across different hardware architectures using standardized workloads and configurations. AgentX provides realistic multi-turn agentic coding workloads that capture long-context requests, prefix caching, and subagent interactions. Its total throughput per GPU and interactivity metrics allow us to assess serving performance across different concurrency levels, reflecting real-world agentic workloads.
 
-As shown in Figure 1, we ran Qwen3.8-Flash-Next on one MI355X at concurrency 1, 2, 12, 24, 48 and 80 on the SGLang ROCm image lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261202. Each point replays recorded coding-agent sessions from the InferenceX AgentX trace set for 3,600 s. Total throughput per GPU rises from 16.4k to 232.6k tok/s as concurrency grows, while per-user interactivity ranges from ~390 to ~27 tok/s/user. At low concurrency the monokernel drives interactivity; at high concurrency kernel fusion and HiCache keep throughput scaling.
+As shown in Figure 1, we ran Qwen3.8-Flash-Next on one MI355X at concurrency 1, 2, 12, 24, 48 and 80 on the SGLang ROCm image lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261202. Each point replays recorded coding-agent sessions from the InferenceX AgentX trace set for 3,600 s. Total throughput per GPU rises from 16.4k to 232.6k tok/s as concurrency grows, while per-user interactivity ranges from ~391 to ~27 tok/s/user. At low concurrency the monokernel drives interactivity; at high concurrency kernel fusion and HiCache keep throughput scaling.
 
 ![InferenceX AgentX: token throughput per chip vs. P90 interactivity](/images/blog/qwen38-flash-next-mi355x/inferencex_qwen3.8_flash_next.png)
 
@@ -456,13 +456,13 @@ For more details, the monokernel source code is available on [GitHub](https://gi
 
 ## Conclusion
 
-In this blog post, we present the inference performance of Qwen3.8-Flash-Next on a single AMD Instinct MI355X GPU, achieving approximately 231K tokens/s per GPU at concurrency 80 and 390 tokens/s per user at concurrency 1, measured using InferenceX AgentX.
+In this blog post, we present the inference performance of Qwen3.8-Flash-Next on a single AMD Instinct MI355X GPU, achieving approximately 232K tokens/s per GPU at concurrency 80 and 391 tokens/s per user at concurrency 1, measured using InferenceX AgentX.
 
 We then introduce the model architecture and highlight key SGLang kernel optimizations: QSA and hyper-connection kernels for high concurrency, and a persistent FlyDSL monokernel for low concurrency. Together, these hardware-aware optimizations deliver strong inference performance across the tested concurrency range.
 
 ## Acknowledgements
 
-We thank the Qwen team, the SGLang community, and the AMD AITER, FlyDSL, Quark, ROCm and InferenceX contributors whose work this post builds on. In particular, we thank Fan Wu, Giovanni Guasti, Chun-Hung Yeh, Thomas Wang, Kanglin Wang, Bingxu Chen, Yi-Chih Cheng, and Hai Xiao from AMD. Special thanks to Xiaoyu Zhang, Kevin Mi, and Zijie Xia from the SGLang team.
+We thank the Qwen team, the SGLang community, and the AMD SGLang, AITER, FlyDSL, Quark, ROCm and InferenceX contributors whose work this post builds on. In particular, we thank Fan Wu, Giovanni Guasti, Chun-Hung Yeh, Thomas Wang, Kanglin Wang, Bingxu Chen, Yi-Chih Cheng, Emmanuel Hung, Wun-guo Huang, Soga Lin and Hai Xiao from AMD. Special thanks to Xiaoyu Zhang, Kevin Mi, and Zijie Xia from the SGLang team.
 
 ## Test configuration and disclaimer
 
