@@ -462,7 +462,7 @@ We then introduce the model architecture and highlight key SGLang kernel optimiz
 
 ## Acknowledgements
 
-We thank the Qwen team, the SGLang community, and the AMD SGLang, AITER, FlyDSL, Quark, ROCm and InferenceX contributors whose work this post builds on. In particular, we thank Fan Wu, Giovanni Guasti, Chun-Hung Yeh, Thomas Wang, Kanglin Wang, Bingxu Chen, Yi-Chih Cheng, Emmanuel Hung, Wun-guo Huang, Soga Lin and Hai Xiao from AMD. Special thanks to Xiaoyu Zhang, Kevin Mi, and Zijie Xia from the SGLang team.
+We thank the Qwen team, the SGLang community, and the AMD SGLang, AITER, FlyDSL, Quark, ROCm and InferenceX contributors whose work this post builds on. In particular, we thank Fan Wu, Giovanni Guasti, Chun-Hung Yeh, Thomas Wang, Kanglin Wang, Bingxu Chen, Yi-Chih Cheng, Emmanuel Hung, Wun-guo Huang, Lingpeng Jin, Soga Lin and Hai Xiao from AMD. Special thanks to Xiaoyu Zhang, Kevin Mi, and Zijie Xia from the SGLang team.
 
 ## Test configuration and disclaimer
 
