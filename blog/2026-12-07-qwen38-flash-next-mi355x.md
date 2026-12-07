@@ -1,6 +1,6 @@
 ---
 title: "Qwen3.8-Flash-Next on AMD Instinct™ MI355X: Fast Serving and Optimization with SGLang"
-author: "Nikolai (@amd-nprotaso), Christian Gilli (@amd-cgilli), and Chang Liu (@ChangLiu0709) — AMD"
+author: "Nikolai Protasov, Christian Gilli, Chang Liu, Amanzhol Salykov, Chun Fang, and Andy Luo — AMD"
 date: "December 7, 2026"
 previewImg: /images/blog/qwen38-flash-next-mi355x/preview.png
 type: blog
@@ -45,7 +45,7 @@ The quantized checkpoint occupies approximately 116 GB, fitting comfortably on a
 
 ## Kernel Optimization
 
-To find where decode and prefill time went on MI355X, we captured Perfetto traces with `rocprofv3`, ranked the kernels by GPU time, and profiled the hottest ones with `rocprof-compute`. The math in these kernels was correct; what made them slow fell into four categories: a kernel shape that left most CUs idle, matrix-core (MFMA) work issued several times over, intermediate results passed between kernels through HBM, and a fused kernel that was silently skipped on ROCm. The following sections walk through one representative case of each, showing the problem, the fix, and how both look in rocprof.
+To find where decode and prefill time went on MI355X, we captured Perfetto traces with `rocprofv3`, ranked the kernels by GPU time, and profiled the hottest ones with `rocprof-compute`. The math in these kernels was correct; what made them slow fell into three categories: a kernel shape that left most CUs idle, matrix-core (MFMA) work issued several times over, and a fused kernel that was silently skipped on ROCm. The following sections walk through one representative case of each, showing the problem, the fix, and how both look in rocprof.
 
 ### 1. Kernel Shape: QSA Sparse Decode Did Not Fit the GPU
 
@@ -247,6 +247,11 @@ computing copies. End to end (InferenceX AgentX, MI355X TP1, concurrency 24,
 improved by **14.9%** (53.9 → 62.0 tok/s/user), throughput by **5.6%**
 (108,512 → 114,575 tok/s/GPU), and ITL p90 fell by 13.0% (18.56 → 16.14 ms).
 
+<!--
+Hidden until sgl-project/sglang#44103 (fused FlyDSL GDN prefill) merges. To restore it, remove this
+comment and put back section 3, Figures 8-9 and the four-category intro; the sections and
+figures after it then shift back by one.
+
 ### 3. Memory: GDN Prefill Moved Its Intermediates Through HBM
 
 Prefill told a different story. At 32K tokens, a single GDN layer took 3.0 ms
@@ -343,8 +348,9 @@ per layer instead of Triton's 3.0 ms, throughput improved by **3.6%** and
 TTFT p95 fell by 4.9% at concurrency 12. At concurrency 24, TTFT p95 fell by
 **8.7%** and throughput improved by 0.9%, and ITL p95 fell by 2.6–4.6% across
 concurrency 12–24.
+-->
 
-### 4. Dispatch: A dtype Check Switched Off the Fused QSA Indexer
+### 3. Dispatch: A dtype Check Switched Off the Fused QSA Indexer
 
 The last case is not a slow kernel but a missing one. In the decode trace,
 every QSA layer launched dozens of tiny PyTorch kernels before the indexer's
@@ -384,18 +390,18 @@ was logged; only the kernel trace revealed it.
 The fix makes HIP behave the way CUDA already did: the init guard keeps fp32,
 and the two later conversions only move the cache to the right device without
 changing its dtype. The cache is a read-only table of 256K positions ×
-64 values, so keeping it in fp32 costs only about 64 MB. Figure 10 summarizes
+64 values, so keeping it in fp32 costs only about 64 MB. Figure 8 summarizes
 how the cache dtype decides between the two paths before and after the fix.
 
 ![QSA indexer prep, before and after the fix](/images/blog/qwen38-flash-next-mi355x/dispatch_qsa_indexer.svg)
 
-<p style="text-align: center;"><em>Figure 10: How the dtype of <code>cos_sin_cache</code> selects the eager or the fused indexer path, before and after the fix</em></p>
+<p style="text-align: center;"><em>Figure 8: How the dtype of <code>cos_sin_cache</code> selects the eager or the fused indexer path, before and after the fix</em></p>
 
 ![QSA indexer prep kernel trace at batch 8, before and after](/images/blog/qwen38-flash-next-mi355x/dispatch_qsa_indexer_trace.png)
 
-<p style="text-align: center;"><em>Figure 11: Kernel trace of the QSA indexer prep for one layer at batch 8, before and after the fix (rocprofv3)</em></p>
+<p style="text-align: center;"><em>Figure 9: Kernel trace of the QSA indexer prep for one layer at batch 8, before and after the fix (rocprofv3)</em></p>
 
-With the fused path back, the kernel trace (Figure 11) shows the indexer prep
+With the fused path back, the kernel trace (Figure 9) shows the indexer prep
 of one layer dropping from 45 kernels
 and 131 µs to 3 kernels and 16.6 µs (**7.9×**). The q/k projection GEMM
 (5.8 µs) is identical in both cases; the 44 eager kernels (125 µs) collapse
@@ -432,9 +438,9 @@ To understand why let's take a look at some traces:
 
 ![Traces before monokernel](/images/blog/qwen38-flash-next-mi355x/before_mono.png)
 
-<p style="text-align: center;"><em>Figure 12: Kernel trace of a full decode step at concurrency 1 without the monokernel</em></p>
+<p style="text-align: center;"><em>Figure 10: Kernel trace of a full decode step at concurrency 1 without the monokernel</em></p>
 
-Figure 12 shows the full trace of a single decode step at concurrency 1. As you can see, it takes roughly 14 ms and over **1,600 individual kernel launches**.
+Figure 10 shows the full trace of a single decode step at concurrency 1. As you can see, it takes roughly 14 ms and over **1,600 individual kernel launches**.
 Now, launching a lot of kernels is not necessarily a problem as HIP graphs can get rid of kernel launch overheads but in this case it actually is. The issue is that these kernels are all very small so the GPU is not doing useful work but rather spending most of the time moving data from and to HBM memory.
 
 In this scenario, the most practical optimization strategy is simply trying to reduce the HBM traffic as much as possible, which means fusing multiple operations together.
@@ -444,9 +450,9 @@ As we saw in Figure 2, the basic building block for Qwen3.8-Flash-Next is 3× GD
 
 ![Traces with monokernel](/images/blog/qwen38-flash-next-mi355x/after_mono.png)
 
-<p style="text-align: center;"><em>Figure 13: Kernel trace of a full decode step at concurrency 1 with the new FlyDSL monokernel</em></p>
+<p style="text-align: center;"><em>Figure 11: Kernel trace of a full decode step at concurrency 1 with the new FlyDSL monokernel</em></p>
 
-Figure 13 shows a full decode step with the monokernel on. With this, we got rid of over 1,600 kernel launches and replaced them with just **13** and went from almost **14 ms to 4 ms**, that's over **3× improvement** in decode speed.
+Figure 11 shows a full decode step with the monokernel on. With this, we got rid of over 1,600 kernel launches and replaced them with just **13** and went from almost **14 ms to 4 ms**, that's over **3× improvement** in decode speed.
 
 For more details, the monokernel source code is available on [GitHub](https://github.com/sgl-project/sgl-amd-mono/tree/main/sgl_amd_mono/qwen38_flash_next).
 
@@ -454,7 +460,7 @@ For more details, the monokernel source code is available on [GitHub](https://gi
 
 In this blog post, we present the inference performance of Qwen3.8-Flash-Next on a single AMD Instinct MI355X GPU, achieving approximately 231K tokens/s per GPU at concurrency 80 and 390 tokens/s per user at concurrency 1, measured using InferenceX AgentX.
 
-We then introduce the model architecture and highlight key SGLang kernel optimizations: GDN, QSA, and hyper-connection kernels for high concurrency, and a persistent FlyDSL monokernel for low concurrency. Together, these hardware-aware optimizations deliver strong inference performance across the tested concurrency range.
+We then introduce the model architecture and highlight key SGLang kernel optimizations: QSA and hyper-connection kernels for high concurrency, and a persistent FlyDSL monokernel for low concurrency. Together, these hardware-aware optimizations deliver strong inference performance across the tested concurrency range.
 
 ## Acknowledgements
 
@@ -466,4 +472,4 @@ We thank the Qwen team, the SGLang community, and the AMD AITER, FlyDSL, Quark, 
 
 #### Article by
 
-Authors: Nikolai (@amd-nprotaso), Christian Gilli (@amd-cgilli), and Chang Liu (@ChangLiu0709) — AMD.
+Authors: Nikolai Protasov, Christian Gilli, Chang Liu, Amanzhol Salykov, Chun Fang, and Andy Luo — AMD.
