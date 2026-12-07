@@ -1,24 +1,24 @@
 ---
-title: "Qwen3.8-Flash-Next on AMD Instinct MI355X: serving and optimization with SGLang"
+title: "Qwen3.8-Flash-Next on AMD Instinct™ MI355X: Fast Serving and Optimization with SGLang"
 author: "Nikolai (@amd-nprotaso), Christian Gilli (@amd-cgilli), and Chang Liu (@ChangLiu0709) — AMD"
-date: "November 18, 2026"
+date: "December 7, 2026"
 previewImg: /images/blog/qwen38-flash-next-mi355x/preview.png
 type: blog
 ---
 
 Qwen3.8-Flash-Next is an efficient, open-weight MoE model, previewing the next-generation Qwen4 architecture. It has gained significant attention in the open-source community due to its strong coding and agentic capabilities, ultra-sparse architecture, and innovations such as Gated DeltaNet (GDN) and Qwen Sparse Attention (QSA) for efficient long-context inference. Given these strengths, enabling and optimizing Qwen3.8-Flash-Next inference on AMD Instinct™ GPUs is important. In this blog post, we demonstrate how to optimize its inference performance in SGLang on AMD GPUs. We benchmark inference performance using InferenceX AgentX, which replays realistic multi-turn agentic coding workloads and measures throughput and interactivity across different concurrency levels. Our optimized implementation delivers strong inference performance on AMD Instinct MI355X GPUs across all tested concurrency levels.
 
-This post explores how we serve and optimize Qwen3.8-Flash-Next on AMD Instinct MI355X GPUs using SGLang. We begin with our latest InferenceX AgentX benchmark results, followed by a brief introduction of the model architecture, key kernel optimizations for MI355X, including grid sizing for 256 CUs, kernel fusion, MFMA-native layouts, register prefetching, and wave64, and the monokernel for low concurrency. All results can be reproduced using the commands provided in the [SGLang cookbook](https://lmsysorg.mintlify.app/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next#hw=mi355x&variant=default&quant=fp8&strategy=balanced&nodes=single&pleOffload=auto).
+This post explores how we serve and optimize Qwen3.8-Flash-Next on AMD Instinct MI355X GPUs using SGLang. We begin with our latest InferenceX AgentX benchmark results, followed by a brief introduction of the model architecture, key kernel optimizations for MI355X, including grid sizing for 256 CUs, kernel fusion, MFMA-native layouts, register prefetching, and wave64, and the monokernel for low concurrency. All results can be reproduced using the commands provided in the [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next#hw=mi355x&variant=default&quant=mxfp4&strategy=balanced&nodes=single&pleOffload=auto).
 
 ## Performance
 
 We use InferenceX AgentX to evaluate inference performance, as InferenceX is a public benchmarking platform that enables fair comparisons across different hardware architectures using standardized workloads and configurations. AgentX provides realistic multi-turn agentic coding workloads that capture long-context requests, prefix caching, and subagent interactions. Its total throughput per GPU and interactivity metrics allow us to assess serving performance across different concurrency levels, reflecting real-world agentic workloads.
 
-As shown in Figure 1, we ran Qwen3.8-Flash-Next on one MI355X at concurrency 1, 2, 12, 24, 48 and 80 on the SGLang ROCm image lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261117. Each point replays recorded coding-agent sessions from the InferenceX AgentX trace set for 3,600 s. Total throughput per GPU rises from 16.8k to 230.8k tok/s as concurrency grows, while per-user interactivity ranges from ~390 to ~27 tok/s/user. At low concurrency the monokernel drives interactivity; at high concurrency kernel fusion and HiCache keep throughput scaling.
+As shown in Figure 1, we ran Qwen3.8-Flash-Next on one MI355X at concurrency 1, 2, 12, 24, 48 and 80 on the SGLang ROCm image lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261202. Each point replays recorded coding-agent sessions from the InferenceX AgentX trace set for 3,600 s. Total throughput per GPU rises from 16.8k to 230.8k tok/s as concurrency grows, while per-user interactivity ranges from ~390 to ~27 tok/s/user. At low concurrency the monokernel drives interactivity; at high concurrency kernel fusion and HiCache keep throughput scaling.
 
-![InferenceX AgentX: token throughput per chip vs. P90 interactivity](/images/blog/qwen38-flash-next-mi355x/agentx_performance.png)
+![InferenceX AgentX: token throughput per chip vs. P90 interactivity](/images/blog/qwen38-flash-next-mi355x/inferencex_qwen3.8_flash_next.png)
 
-<p style="text-align: center;"><em>Figure 1: Screenshot of InferenceX AgentX Qwen3.8-Flash-Next performance: total throughput per GPU against interactivity across concurrency 1–80, comparing NVIDIA B200, NVIDIA B300, and AMD MI355X.</em></p>
+<p style="text-align: center;"><em>Figure 1: Screenshot of InferenceX AgentX Qwen3.8-Flash-Next performance: total throughput per GPU against interactivity across concurrency 1–80, comparing NVIDIA B200, NVIDIA B300, and AMD MI355X. Screenshot captured on December 7, 2026.</em></p>
 
 At high concurrency (24–80), the workload is dominated by long, largely shared prompts, so prefill speed and cache capacity matter as much as decode speed. Our MI355X run reaches about 126k tokens/s per chip at conc=24 and about 231k at conc=80, matching or exceeding B300 at the same P90 interactivity and staying well above B200 and our previous MI355X results. At low concurrency (1–2), decoding is bound by kernel launches, not arithmetic: one decode step took about 14 ms across more than 1,600 small kernels. Our monokernel, a persistent FlyDSL kernel that runs a full MTP verify step in 13 launches, cuts that to about 4 ms. P90 interactivity reaches about 390 tokens/s/user at one agent, where B300's curve falls off to a few thousand tokens/s per chip. We will give more details about the optimizations in the later sections.
 
@@ -26,7 +26,7 @@ At high concurrency (24–80), the workload is dominated by long, largely shared
 
 ## Qwen3.8-Flash-Next Model Architecture
 
-<img src="../public/images/blog/qwen38-flash-next-mi355x/architecture.png" alt="Qwen3.8-Flash-Next Model Architecture" style="display:block; margin-left: auto; margin-right: auto; width: 80%;"></img>
+<img src="/images/blog/qwen38-flash-next-mi355x/architecture.png" alt="Qwen3.8-Flash-Next Model Architecture" style="display:block; margin-left: auto; margin-right: auto; width: 80%;"></img>
 
 <p style="text-align: center;"><em>Figure 2: Qwen3.8-Flash-Next model architecture</em></p>
 
@@ -121,11 +121,11 @@ positions of one row and KV head are distributed before and after.
 
 <p style="text-align: center;"><em>Table 3: Launch configuration of the FlyDSL split-KV kernel at batch 8</em></p>
 
-![QSA decode work split at batch 8, before and after split-KV](../public/images/blog/qwen38-flash-next-mi355x/shape_qsa_split_kv.svg)
+![QSA decode work split at batch 8, before and after split-KV](/images/blog/qwen38-flash-next-mi355x/shape_qsa_split_kv.svg)
 
 <p style="text-align: center;"><em>Figure 3: Work split of one row and KV head, and the resulting CU occupancy at batch 8, before (Triton) and after (FlyDSL split-KV)</em></p>
 
-![QSA attention kernel CU utilization vs batch](../public/images/blog/qwen38-flash-next-mi355x/shape_qsa_batch.png)
+![QSA attention kernel CU utilization vs batch](/images/blog/qwen38-flash-next-mi355x/shape_qsa_batch.png)
 
 <p style="text-align: center;"><em>Figure 4: CU Utilization of the QSA attention kernel across batch sizes, before and after split-KV (rocprof-compute)</em></p>
 
@@ -136,7 +136,7 @@ batch 128; after it, utilization is 46% at batch 8 and above 70% from batch 32
 onward. At batch 1 it stays at 8%, because the 128-position minimum per split
 caps the grid at 34 workgroups.
 
-![QSA decode kernel trace at batch 16, before and after](../public/images/blog/qwen38-flash-next-mi355x/shape_qsa_trace.png)
+![QSA decode kernel trace at batch 16, before and after](/images/blog/qwen38-flash-next-mi355x/shape_qsa_trace.png)
 
 <p style="text-align: center;"><em>Figure 5: Kernel trace of one QSA decode call at batch 16, before and after (rocprofv3)</em></p>
 
@@ -222,11 +222,11 @@ the 32 partial results. The up GEMV also gets its own kernel: 640 waves, each
 owning one 16-column tile. Figure 6 contrasts the two ways of assigning the
 down-GEMV work to waves.
 
-![HC down GEMV, before and after](../public/images/blog/qwen38-flash-next-mi355x/mma_hc_waves.svg)
+![HC down GEMV, before and after](/images/blog/qwen38-flash-next-mi355x/mma_hc_waves.svg)
 
 <p style="text-align: center;"><em>Figure 6: Assignment of down-GEMV tiles to waves, before (8 waves share one tile) and after (one wave per tile and k slice)</em></p>
 
-![HC MFMA count before and after (rocprof-compute)](../public/images/blog/qwen38-flash-next-mi355x/mma_hc_mfma.png)
+![HC MFMA count before and after (rocprof-compute)](/images/blog/qwen38-flash-next-mi355x/mma_hc_mfma.png)
 
 <p style="text-align: center;"><em>Figure 7: Total wavefronts and MFMA instructions of the HC mix kernels at batch 1, before and after (rocprof-compute)</em></p>
 
@@ -310,11 +310,11 @@ workgroup and walks through the chunks in order, so the state and the
 intermediates stay on chip and only o leaves it. Figure 8 shows where the data
 goes in both versions.
 
-![GDN data flow per layer, before and after](../public/images/blog/qwen38-flash-next-mi355x/mem_gdn_flow.svg)
+![GDN data flow per layer, before and after](/images/blog/qwen38-flash-next-mi355x/mem_gdn_flow.svg)
 
 <p style="text-align: center;"><em>Figure 8: Data flow and HBM traffic of one GDN layer at 32K tokens: 9 Triton kernels versus one fused FlyDSL kernel</em></p>
 
-![GDN kernel trace, one layer at 32K tokens, before and after](../public/images/blog/qwen38-flash-next-mi355x/mem_gdn_trace.png)
+![GDN kernel trace, one layer at 32K tokens, before and after](/images/blog/qwen38-flash-next-mi355x/mem_gdn_trace.png)
 
 <p style="text-align: center;"><em>Figure 9: Kernel trace of one GDN layer at 32K tokens, before and after (rocprofv3)</em></p>
 
@@ -387,11 +387,11 @@ changing its dtype. The cache is a read-only table of 256K positions ×
 64 values, so keeping it in fp32 costs only about 64 MB. Figure 10 summarizes
 how the cache dtype decides between the two paths before and after the fix.
 
-![QSA indexer prep, before and after the fix](../public/images/blog/qwen38-flash-next-mi355x/dispatch_qsa_indexer.svg)
+![QSA indexer prep, before and after the fix](/images/blog/qwen38-flash-next-mi355x/dispatch_qsa_indexer.svg)
 
 <p style="text-align: center;"><em>Figure 10: How the dtype of <code>cos_sin_cache</code> selects the eager or the fused indexer path, before and after the fix</em></p>
 
-![QSA indexer prep kernel trace at batch 8, before and after](../public/images/blog/qwen38-flash-next-mi355x/dispatch_qsa_indexer_trace.png)
+![QSA indexer prep kernel trace at batch 8, before and after](/images/blog/qwen38-flash-next-mi355x/dispatch_qsa_indexer_trace.png)
 
 <p style="text-align: center;"><em>Figure 11: Kernel trace of the QSA indexer prep for one layer at batch 8, before and after the fix (rocprofv3)</em></p>
 
@@ -430,7 +430,7 @@ watch for runs of tiny kernels on one or two workgroups.
 When we first benchmarked this model we quickly realized that optimizing the low concurrency region (i.e., ≤ 8) was going to be a challenge.
 To understand why let's take a look at some traces:
 
-![Traces before monokernel](../public/images/blog/qwen38-flash-next-mi355x/before_mono.png)
+![Traces before monokernel](/images/blog/qwen38-flash-next-mi355x/before_mono.png)
 
 <p style="text-align: center;"><em>Figure 12: Kernel trace of a full decode step at concurrency 1 without the monokernel</em></p>
 
@@ -442,7 +442,7 @@ In this scenario, the most practical optimization strategy is simply trying to r
 In order to achieve the best possible performance at low concurrency, we decided to fuse as many kernels as possible into a single (mono) kernel.
 As we saw in Figure 2, the basic building block for Qwen3.8-Flash-Next is 3× GDN layers followed by a QSA layer, repeated 12 times for a total of 48 hidden layers. We implemented a specialized FlyDSL kernel that replaces this basic building block with a **single kernel launch**.
 
-![Traces with monokernel](../public/images/blog/qwen38-flash-next-mi355x/after_mono.png)
+![Traces with monokernel](/images/blog/qwen38-flash-next-mi355x/after_mono.png)
 
 <p style="text-align: center;"><em>Figure 13: Kernel trace of a full decode step at concurrency 1 with the new FlyDSL monokernel</em></p>
 
